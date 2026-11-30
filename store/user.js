@@ -1,8 +1,8 @@
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
 import { defineStore, storeToRefs } from 'pinia'
 import _ from 'lodash'
 
-import { COMMON_API_PATH, useRequest } from '../fetch'
+import { api_fetch, COMMON_API_PATH, useRequest } from '../fetch'
 import { utils_assign_object } from '../utils'
 
 const fixedKeys = [
@@ -170,23 +170,45 @@ export const useMessageStore = defineStore('message', () => {
 
     const hasUnread = ref(false)
 
-    const { response, onRefresh } = useRequest({
-        url: COMMON_API_PATH.MESSAGE_STATUS,
-        initialValues: {
-            isSystemMessages: null,
-            isStandInsideLetters: false,
-            isAnnouncementMessages: null,
-            isStockWarning: false
-        },
-        manual: !userInfo.value.token,
-        onSuccess: res => {
-            hasUnread.value = _.values(res).some(Boolean)
+    const initialReadStatus = {
+        isSystemMessages: null,
+        isStandInsideLetters: false,
+        isAnnouncementMessages: null,
+        isStockWarning: false
+    }
+
+    const response = ref({ ...initialReadStatus })
+    let pendingToken = ''
+
+    const onRefreshReadStatus = async () => {
+        const token = userInfo.value.token
+        if (!token || pendingToken === token) return
+        pendingToken = token
+        try {
+            const result = await api_fetch({ url: COMMON_API_PATH.MESSAGE_STATUS })
+            if (userInfo.value.token === token) {
+                response.value = result
+                hasUnread.value = _.values(result).some(Boolean)
+            }
+        } catch (error) {
+            // 登录失效由全局请求拦截器处理。
+        } finally {
+            if (pendingToken === token) pendingToken = ''
         }
-    })
+    }
+
+    watch(() => userInfo.value.token, token => {
+        if (!token) {
+            hasUnread.value = false
+            response.value = { ...initialReadStatus }
+        }
+    }, { flush: 'sync' })
+
+    onRefreshReadStatus()
 
     return {
         hasUnread,
         readStatus: response,
-        onRefreshReadStatus: onRefresh
+        onRefreshReadStatus
     }
 })
